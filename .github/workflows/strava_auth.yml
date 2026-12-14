@@ -1,0 +1,38 @@
+name: Strava auth (una sola vez)
+
+# Canjea el codigo de autorizacion de Strava por el refresh token.
+# El token sale cifrado en el log; solo se puede descifrar con la clave privada
+# que no esta en este repositorio. Se puede borrar este workflow despues.
+
+on:
+  workflow_dispatch:
+    inputs:
+      code:
+        description: Codigo de la URL de Strava (code=...)
+        required: true
+        type: string
+
+jobs:
+  exchange:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Canjear codigo
+        env:
+          CLIENT_ID: ${{ secrets.STRAVA_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.STRAVA_CLIENT_SECRET }}
+          CODE: ${{ inputs.code }}
+        run: |
+          set -euo pipefail
+          resp=$(curl -sS -X POST https://www.strava.com/oauth/token \
+            -F client_id="$CLIENT_ID" -F client_secret="$CLIENT_SECRET" \
+            -F code="$CODE" -F grant_type=authorization_code)
+          rt=$(echo "$resp" | jq -r '.refresh_token // empty')
+          if [ -z "$rt" ]; then
+            echo "Strava no devolvio token:"; echo "$resp" | jq 'del(.access_token, .refresh_token)'; exit 1
+          fi
+          echo "::add-mask::$rt"
+          echo "Atleta: $(echo "$resp" | jq -r '.athlete.firstname // "?"')"
+          printf '%s' "$rt" | openssl pkeyutl -encrypt -pubin -inkey .github/strava_auth_pubkey.pem \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 | base64 -w0 > enc.txt
+          echo "ENCRYPTED_REFRESH_TOKEN=$(cat enc.txt)"
