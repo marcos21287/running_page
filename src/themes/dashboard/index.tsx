@@ -25,7 +25,6 @@ import { RouteMap } from '@/components/RouteMap';
 import { CalendarWidget } from '@/components/CalendarWidget';
 import { ProfileCard } from '@/components/ProfileCard';
 import { PersonalBest } from '@/components/PersonalBest';
-import { ChinaMap } from '@/components/ChinaMap';
 
 const TracksPage = lazy(() =>
   import('@/components/TracksPage').then((module) => ({
@@ -78,7 +77,7 @@ function Dashboard() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
-  const selectProvince = useCallback((province: string | null) => {
+  const _selectProvince = useCallback((province: string | null) => {
     setSelectedProvince(province);
     setSelectedActivity(null);
   }, []);
@@ -202,12 +201,6 @@ function Dashboard() {
               {/* Right column */}
               <div className="flex min-w-0 flex-col gap-6 overflow-hidden">
                 <ProfileCard activities={activities} filter={filter} />
-                <ChinaMap
-                  activities={filtered}
-                  filter={filter}
-                  selectedProvince={selectedProvince}
-                  onSelectProvince={selectProvince}
-                />
                 <div ref={routeSectionRef} className="scroll-mt-28">
                   <RouteMap
                     activities={provinceFiltered}
