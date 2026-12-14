@@ -1,38 +1,54 @@
 name: Strava auth (una sola vez)
 
-# Canjea el codigo de autorizacion de Strava por el refresh token.
-# El token sale cifrado en el log; solo se puede descifrar con la clave privada
-# que no esta en este repositorio. Se puede borrar este workflow despues.
+# Canjea el codigo de autorizacion de Strava por el refresh token y lo guarda
+# cifrado en .github/strava_rt.enc (la clave es tu STRAVA_CLIENT_SECRET).
+# Despues lanza automaticamente la primera sincronizacion.
 
 on:
   workflow_dispatch:
     inputs:
       code:
-        description: Codigo de la URL de Strava (code=...)
+        description: Codigo que sale en la URL despues de autorizar en Strava (lo que va detras de code=)
         required: true
         type: string
+
+permissions:
+  contents: write
+  actions: write
 
 jobs:
   exchange:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Canjear codigo
+      - name: Canjear codigo y guardar token cifrado
         env:
           CLIENT_ID: ${{ secrets.STRAVA_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.STRAVA_CLIENT_SECRET }}
           CODE: ${{ inputs.code }}
         run: |
           set -euo pipefail
+          if [ -z "$CLIENT_ID" ] || [ -z "$CLIENT_SECRET" ]; then
+            echo "Faltan los secrets STRAVA_CLIENT_ID y STRAVA_CLIENT_SECRET"; exit 1
+          fi
+          CODE=$(echo "$CODE" | sed -E 's/.*code=([^&]+).*/\1/')
           resp=$(curl -sS -X POST https://www.strava.com/oauth/token \
             -F client_id="$CLIENT_ID" -F client_secret="$CLIENT_SECRET" \
             -F code="$CODE" -F grant_type=authorization_code)
           rt=$(echo "$resp" | jq -r '.refresh_token // empty')
           if [ -z "$rt" ]; then
-            echo "Strava no devolvio token:"; echo "$resp" | jq 'del(.access_token, .refresh_token)'; exit 1
+            echo "Strava no ha devuelto token. Respuesta:"; echo "$resp" | jq 'del(.access_token)'; exit 1
           fi
           echo "::add-mask::$rt"
-          echo "Atleta: $(echo "$resp" | jq -r '.athlete.firstname // "?"')"
-          printf '%s' "$rt" | openssl pkeyutl -encrypt -pubin -inkey .github/strava_auth_pubkey.pem \
-            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 | base64 -w0 > enc.txt
-          echo "ENCRYPTED_REFRESH_TOKEN=$(cat enc.txt)"
+          echo "Conectado con Strava como: $(echo "$resp" | jq -r '.athlete.firstname // "?"')"
+          printf '%s' "$rt" | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -a -A -pass env:CLIENT_SECRET > .github/strava_rt.enc
+          git config user.email 'action@github.com'
+          git config user.name 'GitHub Action'
+          git add .github/strava_rt.enc
+          git commit -m 'Token de Strava (cifrado)'
+          git push
+
+      - name: Lanzar la primera sincronizacion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run run_data_sync.yml --ref "${{ github.ref_name }}"
